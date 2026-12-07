@@ -171,6 +171,33 @@ CLI (see [genlayer-cli](https://github.com/genlayerlabs/genlayer-cli)):
 genlayer deploy --contract contracts/rate_verdict.py --rpc https://studio.genlayer.com/api
 ```
 
+
+## If EVERY contract fails — check the runner pin
+
+Studio (v0.123.7) reports `Could not load contract schema` for every file, including a 20-line contract
+with one `str` field. That is not a signature problem. The remaining candidate is the **runner pin** on
+line 1.
+
+The GenVM registry at <https://sdk.genlayer.com/main/> lists every published `py-genlayer` runner with
+its version. Measured 2026-12-07:
+
+| pin | runner version |
+|---|---|
+| `1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6` | v0.2.17 (the pin the docs' examples carry) |
+| `kzybg95x1gn21dw72m7hyg0maaap04n4nx55j9yt6fkdqxtz6bz0` | **v0.4.0 — newest published** |
+
+Both hashes are real and both appear on the registry, so the old pin is not *invalid* — but a runner
+that old against a current Studio is the failure mode that survives every source-level fix. The
+contracts here ship both pins:
+
+- `contracts/rate_verdict.py` — the documented pin (portable, matches the docs' examples)
+- `contracts/rate_verdict_upgraded.py` — the v0.4.0 pin
+- `contracts/minimal_check.py` — v0.4.0 pin, 20 lines, no numbers, no model, no web
+
+Deploy `minimal_check.py` first. Loads → the environment is fine and the fault is in the other
+contract's signature. Fails → try the documented pin, then the wallet, then a hard refresh.
+Two files, one deploy each, and the guesswork is gone.
+
 ## If schema load still fails — triage, don't guess
 
 Deploy `contracts/minimal_check.py` first. It is one `str` field, one write, one view, no model, no web.
