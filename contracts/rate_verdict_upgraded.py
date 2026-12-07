@@ -1,4 +1,4 @@
-# { "Depends": "py-genlayer:kzybg95x1gn21dw72m7hyg0maaap04n4nx55j9yt6fkdqxtz6bz0" }
+# { "Depends": "py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6" }
 """RateVerdict — an intelligent contract whose verdict can be proven wrong.
 
 Every GenLayer tutorial ships the same first contract: one string, one LLM call, one read. It proves
