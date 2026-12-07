@@ -11,37 +11,40 @@ This one keeps the same shape — a single state field, one write, one view — 
   · validators judge it against the *input figures*, not against style,
   · a verdict naming the wrong direction therefore fails consensus.
 
-That is the difference the docs call "leader-output-only validation" versus real consensus: a
-well-formed answer is not a correct one.
+Two constraints are load-bearing, and both were learned by breaking them:
+
+  1. **Every public method declares a concrete return type.** `typing.Any` in a public signature
+     makes Studio fail with "could not load contract schema" before anything executes.
+  2. **Every state field is `str`.** Rich types (TreeMap, dict, bool, int) do not persist on Studio,
+     so state is a JSON string and is always serialised with `sort_keys=True` for stable consensus.
 """
 import json
-import typing
-
 from genlayer import *
 
 
 class RateVerdict(gl.Contract):
-    # Single, degenerate state field on purpose — same surface as the hello-world, so the lesson
-    # stays inside the consensus design rather than the data model.
+    # JSON string, not a dict — see constraint 2 above.
     verdict: str
 
-    def __init__(self):
-        self.verdict = ""
+    def __init__(self) -> None:
+        self.verdict = json.dumps({"label": None, "before": None, "now": None, "text": ""},
+                                  sort_keys=True)
 
     @gl.public.write
-    def judge(self, rate_before: float, rate_now: float, label: str) -> typing.Any:
+    def judge(self, label: str, rate_before: float, rate_now: float) -> str:
         """Have an LLM describe the move, with validators able to falsify the description."""
+        payload = json.dumps({"label": label, "rate_before": rate_before, "rate_now": rate_now},
+                             sort_keys=True)
 
         def get_input() -> str:
-            return json.dumps(
-                {"label": label, "rate_before": rate_before, "rate_now": rate_now}
-            )
+            return payload
 
-        self.verdict = gl.eq_principle.prompt_non_comparative(
+        clean = gl.eq_principle.prompt_non_comparative(
             get_input,
             task=(
-                f"Write one sentence stating whether {label} rose, fell, or stayed flat, and by "
-                f"what percentage, using before={rate_before} and now={rate_now}."
+                "Write one sentence stating whether " + label + " rose, fell, or stayed flat, "
+                "and by what percentage, using before=" + str(rate_before)
+                + " and now=" + str(rate_now) + "."
             ),
             criteria=(
                 "The response is exactly one sentence. "
@@ -54,6 +57,18 @@ class RateVerdict(gl.Contract):
             ),
         )
 
+        self.verdict = json.dumps(
+            {"label": label, "before": rate_before, "now": rate_now, "text": clean},
+            sort_keys=True)
+        return self.verdict
+
     @gl.public.view
     def read_verdict(self) -> str:
         return self.verdict
+
+    @gl.public.view
+    def read_text(self) -> str:
+        try:
+            return json.loads(self.verdict).get("text", "")
+        except Exception:
+            return ""

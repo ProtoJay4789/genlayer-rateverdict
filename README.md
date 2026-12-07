@@ -24,51 +24,117 @@ The failure it hides is named in the docs — **leader-output-only validation**:
 `RateVerdict` is small enough to read in one sitting and still exposes the difference: the criteria
 below are written to depend on the **input figures**, so a validator has something external to check.
 
+
+## Lesson kept in the contract: two rules that break schema load
+
+The first version of this file declared `def judge(...) -> typing.Any` and lost an afternoon to it.
+Studio fails **before anything executes** with:
+
+```
+could not load contract schema
+```
+
+Two constraints are load-bearing and are now enforced in the code above:
+
+| rule | why |
+|---|---|
+| **No `typing.Any` in a public method signature** | The schema parser cannot represent it, so the methods panel stays empty and Run & Debug refuses the contract. Use a concrete type — `str`. |
+| **Every state field is `str`** | Rich state (`TreeMap`, `dict`, `bool`, `int`) does not persist on Studio. State is a JSON string, and every `json.dumps` uses `sort_keys=True` so validators produce byte-identical JSON. |
+
+`read_text()` exists for the same reason: `read_verdict()` returns the raw JSON string (the contract
+surface), and `read_text()` returns just the sentence (the human surface). Two views, one field.
+
 ## The contract
 
 ```python
 # { "Depends": "py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6" }
-import json
-import typing
+"""RateVerdict — an intelligent contract whose verdict can be proven wrong.
 
+Every GenLayer tutorial ships the same first contract: one string, one LLM call, one read. It proves
+the pipeline works and nothing else, because no output can be wrong.
+
+This one keeps the same shape — a single state field, one write, one view — but the output is a
+**claim about numbers**, so a validator has something to check it against:
+
+  · the leader's LLM writes one sentence describing a rate move,
+  · validators judge it against the *input figures*, not against style,
+  · a verdict naming the wrong direction therefore fails consensus.
+
+Two constraints are load-bearing, and both were learned by breaking them:
+
+  1. **Every public method declares a concrete return type.** `typing.Any` in a public signature
+     makes Studio fail with "could not load contract schema" before anything executes.
+  2. **Every state field is `str`.** Rich types (TreeMap, dict, bool, int) do not persist on Studio,
+     so state is a JSON string and is always serialised with `sort_keys=True` for stable consensus.
+"""
+import json
 from genlayer import *
 
 
 class RateVerdict(gl.Contract):
+    # JSON string, not a dict — see constraint 2 above.
     verdict: str
 
-    def __init__(self):
-        self.verdict = ""
+    def __init__(self) -> None:
+        self.verdict = json.dumps({"label": None, "before": None, "now": None, "text": ""},
+                                  sort_keys=True)
 
     @gl.public.write
-    def judge(self, rate_before: float, rate_now: float, label: str) -> typing.Any:
-        def get_input() -> str:
-            return json.dumps({"label": label, "rate_before": rate_before, "rate_now": rate_now})
+    def judge(self, label: str, rate_before: float, rate_now: float) -> str:
+        """Have an LLM describe the move, with validators able to falsify the description."""
+        payload = json.dumps({"label": label, "rate_before": rate_before, "rate_now": rate_now},
+                             sort_keys=True)
 
-        self.verdict = gl.eq_principle.prompt_non_comparative(
+        def get_input() -> str:
+            return payload
+
+        clean = gl.eq_principle.prompt_non_comparative(
             get_input,
-            task=(f"Write one sentence stating whether {label} rose, fell, or stayed flat, and by "
-                  f"what percentage, using before={rate_before} and now={rate_now}."),
-            criteria=("The response is exactly one sentence. "
-                      "It names the correct direction ... "
-                      "It quotes a percentage within 0.5 percentage points of ... "
-                      "It introduces no number that does not follow from the two inputs provided."),
+            task=(
+                "Write one sentence stating whether " + label + " rose, fell, or stayed flat, "
+                "and by what percentage, using before=" + str(rate_before)
+                + " and now=" + str(rate_now) + "."
+            ),
+            criteria=(
+                "The response is exactly one sentence. "
+                "It names the correct direction: 'rose' or 'up' only if rate_now > rate_before, "
+                "'fell' or 'down' only if rate_now < rate_before, 'flat' or 'unchanged' only if "
+                "they are equal or within 0.01 of each other. "
+                "It quotes a percentage within 0.5 percentage points of "
+                "abs(rate_now - rate_before) / rate_before * 100. "
+                "It introduces no number that does not follow from the two inputs provided."
+            ),
         )
+
+        self.verdict = json.dumps(
+            {"label": label, "before": rate_before, "now": rate_now, "text": clean},
+            sort_keys=True)
+        return self.verdict
 
     @gl.public.view
     def read_verdict(self) -> str:
         return self.verdict
+
+    @gl.public.view
+    def read_text(self) -> str:
+        try:
+            return json.loads(self.verdict).get("text", "")
+        except Exception:
+            return ""
 ```
 
 ## Deploy
 
 Studio (StudioNet, chain id `61999`):
 
-1. `studio.genlayer.com` → New contract.
-2. Paste the file **including the `# { "Depends": ... }` line** — the extension rejects contracts
-   without the magic comment.
-3. Deploy, no constructor arguments.
-4. Needs GEN for gas from the Studio faucet.
+1. `studio.genlayer.com` → connect your wallet first (**no wallet = no balance, and Run & Debug will
+   not run for you**).
+2. Open the contract file in Studio's editor. The source must **start on line 1** with the
+   `# { "Depends": ... }` line.
+3. **Run & Debug → deploy.** No constructor arguments.
+4. Wait for the transaction to reach `FINALIZED` / `SUCCESS` (30–90 s), then copy the contract address
+   and the deploy tx hash.
+5. If the **methods panel is empty**, that is a schema error, not a deploy error — check return types.
 
 CLI (see [genlayer-cli](https://github.com/genlayerlabs/genlayer-cli)):
 
